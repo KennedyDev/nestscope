@@ -222,7 +222,7 @@ button{cursor:pointer;touch-action:manipulation}
 <footer class="foot">
 <p>Area prices are average yearly asking rents for apartments, from each area's Bayut listings over the last six months (checked December 2026). Dubai cards also show the average of leases actually registered with the Dubai Land Department. Al Barsha comes from Property Finder and Al Raha Beach from Bayut's H1 2026 report. A dash means there's no reliable figure.</p>
 <p>Building listings, when switched on in settings, come live from Bayut through the third-party Bayut API (Happy Endpoint, RapidAPI). It isn't affiliated with Bayut.</p>
-<p>Map © OpenFreeMap, OpenMapTiles and OpenStreetMap contributors. Building names and addresses © OpenStreetMap contributors.</p>
+<p>Map © OpenFreeMap, OpenMapTiles and OpenStreetMap contributors. Building names and addresses © OpenStreetMap contributors, found through Photon by komoot, Overpass and Nominatim.</p>
 <p>Tip: add NestScope to your home screen to open it like an app.</p>
 </footer>
 </main>
@@ -404,7 +404,7 @@ const AREAS=D.map((r,i)=>({id:i,n:r[0],c:r[1],lat:r[2],lng:r[3],r:r[4],s:r[5],p:
 const BEDS=['Studio','1 Bedroom','2 Bedrooms','3 Bedrooms'],SB=['Studio','1 BR','2 BR','3 BR'],SAY=['Studio','One bedroom','Two bedroom','Three bedroom'];
 const BSEG=['studio-apartments','1-bedroom-apartments','2-bedroom-apartments','3-bedroom-apartments'];
 const USD=3.6725; // AED is pegged to the US dollar
-const KIND={apartments:'Apartments',residential:'Residential',house:'House',villa:'Villa',detached:'House',terrace:'Townhouses',commercial:'Commercial',office:'Offices',hotel:'Hotel',retail:'Retail',mosque:'Mosque',school:'School',hospital:'Hospital',university:'University',industrial:'Industrial',warehouse:'Warehouse',civic:'Civic',public:'Public building',yes:'Building'};
+const KIND={apartments:'Apartments',residential:'Residential',house:'House',villa:'Villa',detached:'House',terrace:'Townhouses',commercial:'Commercial',office:'Offices',hotel:'Hotel',retail:'Retail',mosque:'Mosque',school:'School',hospital:'Hospital',university:'University',industrial:'Industrial',warehouse:'Warehouse',civic:'Civic',public:'Public building',construction:'Under construction',yes:'Building'};
 const SORTS=[['popular','Top picks'],['lowest_price','Lowest price'],['latest','Newest']];
 const SAMPLE={lat:25.0805,lng:55.1403};
 const API_HOST='bayut14.p.rapidapi.com';
@@ -613,7 +613,7 @@ const ICC='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="c
 function renderBlds(){
  const ul=$('blist');if(!here)return;
  const list=nearList();listAt={lat:here.lat,lng:here.lng};
- if(!list.length){ul.innerHTML='<li class="empty">'+(scanBusy?'Looking for named buildings…':'No named buildings mapped within '+dist(rad/1000)+'. Try a wider radius.')+'</li>';$('bmore').hidden=true;$('bstat').textContent='';return}
+ if(!list.length){ul.innerHTML='<li class="empty">'+(scanBusy?'Looking for named buildings…':scanErr?'Couldn\'t reach the buildings map just now. Trying again shortly.':'No named buildings mapped within '+dist(rad/1000)+'. Try a wider radius.')+'</li>';$('bmore').hidden=true;$('bstat').textContent='';return}
  const n=showAll?list.length:Math.min(12,list.length);
  ul.innerHTML=list.slice(0,n).map(x=>'<li><button type="button" data-k="'+esc(x.k)+'"><span class="ic">'+(x.comm?ICC:ICB)+'</span><span class="nm"><b>'+esc(x.n)+'</b><small>'+esc(x.ty)+(x.lv?' · '+esc(x.lv)+' floors':'')+'</small></span><span class="dist">'+dist(x.d)+'</span></button></li>').join('');
  $('bstat').textContent=list.length+' named within '+dist(rad/1000);
@@ -707,13 +707,34 @@ async function geocode(force){
 }
 
 // Named buildings and communities (OpenStreetMap Overpass), around you and wherever you zoom in
-let scanAt=null,scanT=0,scanBusy=false,scanTimer=null,ovBusy=false,ovNext=null;
+let scanAt=null,scanT=0,scanBusy=false,scanTimer=null,ovBusy=false,ovNext=null,scanErr=false,retryT=null;
+function tfetch(url,opt,ms){const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);return fetch(url,Object.assign({},opt||{},{signal:c.signal})).finally(()=>clearTimeout(t))}
+// Primary source: Photon (komoot), fast OpenStreetMap search. One call returns at most 50 places, so wider scans use five overlapping calls.
+async function photon(lat,lng,rKm,tag,limit){
+ const u='https://photon.komoot.io/reverse?lat='+lat.toFixed(6)+'&lon='+lng.toFixed(6)+'&radius='+Math.max(0.1,rKm).toFixed(2)+'&limit='+limit+'&osm_tag='+tag+'&lang=en';
+ const r=await tfetch(u,null,9000);if(!r.ok)throw new Error(r.status);
+ const j=await r.json();
+ return (j.features||[]).map(f=>{const p=f.properties||{},c=(f.geometry||{}).coordinates||[];return p.name&&c.length===2?{lat:+c[1],lon:+c[0],tags:p.osm_key==='landuse'?{name:p.name,landuse:'residential'}:{name:p.name,building:p.osm_value||'yes'}}:null}).filter(Boolean);
+}
+async function photonScan(lat,lng,radM){
+ const R=radM/1000,calls=[photon(lat,lng,R,'landuse:residential',20)];
+ if(R<=0.5)calls.push(photon(lat,lng,R,'building',50));
+ else{const s=R*0.5,d=R*0.55,dLat=d/111.32,dLng=d/(111.32*Math.cos(lat*Math.PI/180));calls.push(photon(lat,lng,s,'building',50),photon(lat+dLat,lng,s,'building',50),photon(lat-dLat,lng,s,'building',50),photon(lat,lng+dLng,s,'building',50),photon(lat,lng-dLng,s,'building',50))}
+ const ok=(await Promise.allSettled(calls)).filter(r=>r.status==='fulfilled');
+ if(!ok.length)throw new Error('photon');
+ return ok.flatMap(r=>r.value);
+}
+// Backup source: Overpass API (often slow or busy at peak times)
 async function overpass(q){
  let err;
- for(const ep of['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter']){
-  try{const r=await fetch(ep,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}});if(!r.ok)throw new Error(r.status);const j=await r.json();return j.elements||[]}catch(e){err=e}
+ for(const ep of['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter']){
+  try{const r=await tfetch(ep,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}},25000);if(!r.ok)throw new Error(r.status);const j=await r.json();if(!Array.isArray(j.elements))throw new Error('bad');return j.elements}catch(e){err=e}
  }
  throw err;
+}
+function overpassScan(lat,lng,radM){
+ const ar='(around:'+Math.round(radM)+','+lat.toFixed(6)+','+lng.toFixed(6)+')';
+ return overpass('[out:json][timeout:25];(nwr["building"]["name"]'+ar+';way["landuse"="residential"]["name"]'+ar+';relation["landuse"="residential"]["name"]'+ar+';);out tags center 250;');
 }
 function addBuilding(e){
  const t=e.tags||{},n=(t['name:en']||t.name||'').trim(),lat=e.center?e.center.lat:e.lat,lng=e.center?e.center.lon:e.lon;
@@ -735,12 +756,14 @@ async function fetchBuildings(lat,lng,radM,mine){
  ovBusy=true;if(mine){scanBusy=true;$('bstat').textContent='Scanning…';if(!nearList().length)renderBlds()}
  const circle={lat,lng,r:radM/1000};scanned.push(circle);if(scanned.length>80)scanned.shift();
  try{
-  const ar='(around:'+Math.round(radM)+','+lat.toFixed(6)+','+lng.toFixed(6)+')';
-  const els=await overpass('[out:json][timeout:25];(nwr["building"]["name"]'+ar+';way["landuse"="residential"]["name"]'+ar+';relation["landuse"="residential"]["name"]'+ar+';);out tags center 250;');
+  let els=null,err=null;
+  try{els=await photonScan(lat,lng,radM)}catch(e){err=e}
+  if(!els||!els.length){try{els=(els||[]).concat(await overpassScan(lat,lng,radM))}catch(e){if(!els)throw err||e}}
   els.forEach(addBuilding);trimBuildings();
+  if(mine)scanErr=false;
  }catch(e){
   const i=scanned.indexOf(circle);if(i>=0)scanned.splice(i,1);
-  if(mine){scanAt=null;if(!nearList().length)$('blist').innerHTML='<li class="empty">Couldn\'t reach the buildings map just now. It retries automatically as you move.</li>'}
+  if(mine){scanAt=null;scanErr=true;clearTimeout(retryT);retryT=setTimeout(()=>{if(here)scan(true)},20000)}
  }finally{
   ovBusy=false;if(mine)scanBusy=false;
   renderBlds();renderBMarkersSoon();renderWhere();renderDrive();
