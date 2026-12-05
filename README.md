@@ -7,16 +7,15 @@ A mobile-first web app. It follows your GPS as you drive or walk and shows avera
 - one-tap searches for that building on Bayut, Property Finder and dubizzle
 - Navigate and Google Maps buttons
 
-## Put it online (about 2 minutes)
+## Open the app
 
-GPS only works when the app is opened from a secure https link, so host the folder:
+**https://kennedydev.github.io/nestscope/**
 
-1. Go to https://app.netlify.com/drop
-2. Drag this whole folder (or the zip) onto the page.
-3. Netlify gives you a link ending in `.netlify.app`. Sign up (free) to claim the site. Unclaimed sites are deleted within an hour.
-4. Open the link on your phone, allow location, then use "Add to Home Screen" so it opens like an app.
+Open it on your phone, allow location, then use "Add to Home Screen" (Safari: Share button; Chrome: menu) so it opens like an app.
 
-To update it later, drag the new folder onto your site's Deploys page in Netlify.
+## Update it
+
+The site is published by GitHub Pages from the `main` branch of this repository. Upload changed files on GitHub (Add file > Upload files) and the site updates in about a minute.
 
 ## Turn on live building listings (optional)
 
