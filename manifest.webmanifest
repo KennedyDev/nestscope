@@ -1,0 +1,16 @@
+{
+  "name": "NestScope: rent prices around you",
+  "short_name": "NestScope",
+  "description": "Average rents for studios and 1 to 3 bedroom apartments around you, live as you move.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0B3B4A",
+  "theme_color": "#0B3B4A",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
